@@ -1,0 +1,66 @@
+{
+  "name": "void-plugin-cdt",
+  "version": "0.1.0",
+  "description": "Compression Dictionary Transport for Void apps on Cloudflare Workers using prebuilt shared and previous-version Brotli dictionaries.",
+  "license": "MIT",
+  "author": "mizchi",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mizchi/void-plugin-cdt.git"
+  },
+  "homepage": "https://github.com/mizchi/void-plugin-cdt#readme",
+  "bugs": "https://github.com/mizchi/void-plugin-cdt/issues",
+  "keywords": [
+    "void",
+    "vite-plugin",
+    "cloudflare-workers",
+    "brotli",
+    "compression-dictionary-transport",
+    "dcb"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "files": [
+    "dist",
+    "README.ja.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./middleware": {
+      "types": "./dist/middleware.d.ts",
+      "import": "./dist/middleware.js"
+    }
+  },
+  "engines": {
+    "node": "^24.24.0 || >=26.12.0"
+  },
+  "packageManager": "pnpm@12.25.1",
+  "scripts": {
+    "build": "tsc",
+    "test": "node --test test/*.test.mjs",
+    "check": "pnpm run build && pnpm test",
+    "secrets": "secretlint \"**/*\"",
+    "hooks": "git config --local core.hooksPath .githooks",
+    "changelog": "git-cliff --tag \"v$npm_package_version\" -o CHANGELOG.md",
+    "prepack": "tsc"
+  },
+  "peerDependencies": {
+    "vite": "^8.4.4",
+    "void": "~1.18.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "git-cliff": "2.14.2",
+    "lint-staged": "^16.0.0",
+    "secretlint": "14.0.1",
+    "typescript": "5.9.3",
+    "vite": "8.4.4",
+    "void": "1.18.1"
+  },
+  "lint-staged": {
+    "*": "secretlint"
+  }
+}

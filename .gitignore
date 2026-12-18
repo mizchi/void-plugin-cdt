@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+*.tgz
+.void/
+.cloudflare/
+.wrangler/
+.DS_Store
+test/app-*/
