@@ -8,3 +8,5 @@ dist/
 .wrangler/
 .DS_Store
 test/app-*/
+examples/public-spa/.cdt-v1/
+examples/public-spa/.void-wrangler.jsonc

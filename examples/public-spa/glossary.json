@@ -1,0 +1,8 @@
+{
+  "Use-As-Dictionary": "The server offers the decoded script as a dictionary. Its match pattern tells the browser which future URLs can use those bytes.",
+  "Accept-Encoding": "The browser includes dcb when it can decode dictionary-compressed Brotli for this request. A quality value of zero opts out.",
+  "Available-Dictionary": "The browser sends the SHA-256 digest of one stored dictionary. The Worker checks it against the prebuilt variants in the manifest.",
+  "Dictionary-ID": "The logical chunk name helps identify the dictionary across releases. The digest still needs to match the exact bytes used by the compressor.",
+  "Content-Encoding": "A value of dcb confirms that this response uses a dictionary. The browser reconstructs the complete JavaScript before executing it.",
+  "Vary": "Caches must distinguish requests by their encoding support and the dictionary they offer so each browser gets a response it can decode."
+}

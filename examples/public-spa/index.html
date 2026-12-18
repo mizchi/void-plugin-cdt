@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/style.css">
+    <title>CDT transfer lab</title>
+  </head>
+  <body>
+    <main>
+      <header><span>void-plugin-cdt</span> <code>public-spa</code></header>
+      <h1>JavaScript transfer lab</h1>
+      <p>The shared chunk has loaded. Open the dashboard to request a second script
+         that can use it as a compression dictionary.</p>
+      <button id="load" type="button">Load dashboard <span aria-hidden="true">↓</span></button>
+      <section aria-labelledby="measurements">
+        <h2 id="measurements">Script sizes</h2>
+        <table>
+          <thead><tr><th>Chunk</th><th>Encoded</th><th>Decoded</th><th>Source</th></tr></thead>
+          <tbody id="sizes"></tbody>
+        </table>
+        <small>Body sizes from Resource Timing. Check the JS response in Network for
+          <code>Content-Encoding: dcb</code>. Leave browser caching on.</small>
+      </section>
+      <section id="dashboard" aria-live="polite"></section>
+    </main>
+    <script type="module" src="/main.js"></script>
+  </body>
+</html>
