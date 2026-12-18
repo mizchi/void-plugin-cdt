@@ -24,7 +24,39 @@ The [Vite configuration](public-spa/vite.config.ts) puts [the glossary](public-s
 | v2 index | v1 index | 1,336 B | 68 B |
 | v2 Dashboard | v1 Dashboard | 500 B | 52 B |
 
-These are measurements of this example, excluding headers. Results depend on the build and dictionary availability. See `public-spa/.cloudflare/output/v1/workers/default/assets/cdt-manifest.json` for the variants your build emitted.
+These body sizes include the DCB header and exclude HTTP headers. Results depend on the build and dictionary availability.
+
+## Inside a 52-byte update
+
+Only one byte of the 1,250-byte Dashboard script changed. The version label went from `v1` to `v2`. [The plugin](../src/index.ts) passes both complete byte sequences to Node's Brotli encoder, with v1 as the external dictionary and v2 as the input.
+
+At quality 11, the [Brotli 1.2.1 encoder](https://github.com/google/brotli/blob/v1.2.1/c/enc/backward_references_hq.c#L814-L931) searches for matching sequences in the input history and dictionary. It uses a cost model to choose where to emit literal bytes and where to copy a match. A second pass uses the costs estimated from the first pass's commands. These choices depend on the encoder. The [Shared Brotli format](https://www.rfc-editor.org/rfc/rfc9841.html#section-3.2) defines how to decode the resulting references.
+
+We decoded `Dashboard-….js.prev.dcb` with logging enabled in the [reference decoder](https://github.com/google/brotli/blob/v1.2.1/c/dec/decode.c#L2026-L2195). The two commands below reconstructed v2 byte for byte. Offsets start at zero.
+
+| Output position | Insert literal bytes | Copy from v1 | Backward distance |
+| ---: | --- | --- | ---: |
+| 0 | None | 1,034 B starting at offset 0 | 1,250 |
+| 1,034 | One byte, ASCII `2` (`0x32`) | 215 B starting at offset 1,035 | 1,250 |
+
+The [DCB body](https://www.rfc-editor.org/rfc/rfc9842.html#section-4) contains 4 magic bytes (`ff 44 43 42`), the 32-byte SHA-256 digest of v1 and a 16-byte Brotli stream. The change also replaced the eight-byte Dashboard hash in the entry script's import URL. Its stream took 32 B plus the same 36 B of framing, bringing the update to **52 + 68 = 120 B**.
+
+### Compare both dictionaries before deployment
+
+After running both demo versions, inspect the v2 manifest from the repository root.
+
+```sh
+node --input-type=module <<'JS'
+import { readFileSync } from 'node:fs'
+const dir = 'examples/public-spa/.cloudflare/output/v1/workers/default/assets'
+const { chunks } = JSON.parse(readFileSync(dir + '/cdt-manifest.json', 'utf8'))
+console.table(Object.entries(chunks).map(([name, c]) => ({
+  name, brotli: c.br, shared: c.dcb?.size ?? '—', previous: c.prevDcb?.size ?? '—',
+})))
+JS
+```
+
+Compare a proposed chunk split with the current one using the same v1 snapshot. Check `shared` for first visits and `previous` for returning visitors. For v2 Dashboard, both candidates beat 500 B of ordinary Brotli. A visitor with just the shared chunk can receive 255 B, while a visitor with v1 Dashboard can receive 52 B. A missing value means no smaller file was emitted for that candidate. Actual savings also depend on which dictionaries browsers retain.
 
 ## Deployment cautions
 

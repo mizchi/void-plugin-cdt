@@ -10,11 +10,9 @@ Reduce JavaScript downloads in [Void](https://void.cloud/reference/api/plugin) a
 
 ## Install
 
-In an existing Void application targeting Cloudflare Workers, run `pnpm add void-plugin-cdt`.
+In an existing Void application targeting Cloudflare Workers, run `pnpm add void-plugin-cdt`. Keep your existing Vite plugins and put CDT last.
 
 ## Quick start
-
-Keep your existing Vite plugins and put CDT last.
 
 ```ts
 // vite.config.ts
@@ -58,6 +56,12 @@ The **93.5% reduction** covers the two changed v2 script bodies. The example del
 ## How Compression Dictionary Transport works
 
 [Compression Dictionary Transport (CDT)](https://www.rfc-editor.org/rfc/rfc9842.html) lets the browser reuse bytes it already has to decompress a new response. A small edit changes the content hash in the JS URL, so the browser needs the new file. With CDT, Brotli can refer back to unchanged sequences in the old JS. The browser reconstructs the complete new script before running it.
+
+### How the build creates a delta
+
+1. [The Vite plugin](src/index.ts) pairs a changed chunk with the previous build's JS by logical name, even when the URL hash changes. For dynamic imports it also tries the current build's `shared` chunk. Each candidate is a separate dictionary.
+2. For each candidate, Node compresses the **entire new JS** with Brotli quality 11. [Shared Brotli](https://www.rfc-editor.org/rfc/rfc9841.html#section-3.2) lets the encoder refer to matching bytes in the dictionary by distance and length. In the [Dashboard trace](examples/README.md#inside-a-52-byte-update), the decoder copies 1,034 bytes from v1, inserts the character `2`, then copies 215 more bytes.
+3. The plugin prefixes each stream with the [36-byte DCB header](https://www.rfc-editor.org/rfc/rfc9842.html#section-4) and keeps it only if the result beats ordinary Brotli at the same quality. Both variants can survive. The Worker selects a prebuilt file using the one dictionary the browser offers.
 
 ### A returning visitor
 
@@ -128,7 +132,7 @@ Revisit the same URL with the same profile and browser caching enabled. A succes
 | `shared` | `'shared'` | Use an existing, eagerly loaded chunk of this name as a dictionary for dynamic imports. Set a different name or `false`. The plugin does not split chunks for you. |
 | `routing` | `'preserve'` | Keep Void's routing. Choose `'public-spa'` only under the conditions below. |
 
-With no previous build and no matching shared chunk, the first release only advertises dictionaries. In the manifest, `br` is the size at Brotli quality 11. Only variants smaller than `br` after adding the 36-byte DCB header are emitted.
+With no previous build and no matching shared chunk, the first release only advertises dictionaries.
 
 ## Browser support
 
@@ -152,9 +156,13 @@ A supported browser may evict or decline a dictionary. A request routed through 
 | Void middleware at request time | Check the browser's offer and serve the matching prebuilt file or ordinary JS at the original URL. |
 | Cloudflare passthrough on a proxied zone | Forward dictionary headers and encoded bodies. Separate cache entries by `Available-Dictionary` and `Accept-Encoding`. |
 
-The [Cloudflare roadmap](https://blog.cloudflare.com/shared-dictionaries/) describes edge-managed compression in Phase 2 and automatic dictionary selection in Phase 3. The table describes Phase 1, the documented passthrough mode.
-
 If you proxy an origin through a Cloudflare zone, check [`shared_dictionary_mode` and its limitations](https://developers.cloudflare.com/speed/optimization/content/shared-dictionaries/). Use `passthrough` and disable body rewriting on these paths. The plugin does not configure the zone or enable Workers Caching.
+
+### What would still help after Phase 2?
+
+The [Cloudflare roadmap](https://blog.cloudflare.com/shared-dictionaries/) describes edge-managed compression in Phase 2 and automatic dictionary selection in Phase 3. If managed delivery covers your routes, you may be able to remove the CDT middleware and its Worker invocations.
+
+The build still lets you compare chunk layouts **before deployment**. For the same v2 Dashboard, `cdt-manifest.json` reports 500 B with ordinary Brotli, 255 B with the current shared chunk and 52 B with v1 Dashboard. The shared chunk can help on a first visit. Only visitors who kept v1 can use the 52 B file. You can compare both cases in CI without serving traffic. Cloudflare's managed encoder may produce different sizes.
 
 ## Routing and cost
 

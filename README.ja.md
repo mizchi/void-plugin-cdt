@@ -34,6 +34,14 @@ export { default } from 'void-plugin-cdt/middleware'
 
 [Compression Dictionary Transport（CDT）](https://www.rfc-editor.org/rfc/rfc9842.html) は、ブラウザがすでに持っているデータを「辞書」として、新しいレスポンスの展開に使う HTTP の仕組みです。見出しを一つ変えるだけでも、JS のファイル名に含まれるハッシュが変わると、新しい URL から取得し直す必要があります。辞書付き Brotli なら、新旧の JS に共通する部分を旧版のバイト列への参照で表せます。ブラウザが新版の JS 全体を復元してから実行します。
 
+### ビルド時に差分を作る手順
+
+1. [Vite プラグイン](src/index.ts)が、内容の変わった JS を前回ビルドの同名チャンクと組にします。URL のハッシュが変わっても、`Dashboard` のような論理名で対応づけられます。動的 import 先の JS なら、現行ビルドの `shared` チャンクも別の辞書候補として試します。
+2. 候補ごとに、辞書の元バイト列を Node.js の `brotliCompressSync` に渡し、**新版の JS 全体**を品質 11 で圧縮します。[Shared Brotli](https://www.rfc-editor.org/rfc/rfc9841.html#section-3.2) は辞書内の一致部分を距離と長さで参照できます。[デコーダーの実測](examples/README.md#inside-a-52-byte-update)では、旧版から 1,034 B をコピーし、文字 `2` を 1 B 挿入し、旧版から 215 B をコピーして Dashboard を復元しました。
+3. 各候補に [36 B の DCB ヘッダー](https://www.rfc-editor.org/rfc/rfc9842.html#section-4)を付け、同じ品質の通常 Brotli より小さいものだけを保存します。両方が残ることもあります。配信時はブラウザが提示した一つの辞書に合わせて、Worker が生成済みのファイルを選びます。
+
+たとえば `v1` が `v2` に変わった場合、[Brotli 1.2.1 の品質 11](https://github.com/google/brotli/blob/v1.2.1/c/enc/backward_references_hq.c#L814-L931) では、辞書やすでに処理した部分から一致するバイト列を探します。文字を直接記録する場合とコピー命令を使う場合の符号量を見積もり、最初に選んだ命令列から見積もりを更新して再度探索します。デモの Dashboard では圧縮ストリームが 16 B、識別用の 4 B と辞書の SHA-256（32 B）を合わせて **52 B** でした。
+
 ### 更新後に再訪したとき
 
 [実験](#実測結果)で `Dashboard` の見出しを変更したときの流れです。図のファイル名は例で、辞書のハッシュは省略しています。**78 B** はこのチャンク 1 本の転送量です。
@@ -101,7 +109,7 @@ pnpm exec vite preview --port 5200
 | `shared` | `'shared'` | 最初に読み込む既存のチャンク名。動的 import 先の `.dcb` を生成します。別の名前に変更でき、`false` で無効になります。チャンクの分割はアプリ側で行います。 |
 | `routing` | `'preserve'` | Void の生成したルールを保持します。公開 SPA 向けに `'public-spa'` を選べます。 |
 
-前回ビルドも共通チャンクもなければ、初回は辞書の登録だけです。辞書付きファイルは 36 B のヘッダー込みで通常の Brotli（品質 11）より小さいときだけ出力します。CI ではビルド先の外に前回の成果物を復元し、実際に配信するビルドに環境変数を渡します。`void deploy --platform cloudflare` で再ビルドするときも同様です。
+前回ビルドも共通チャンクもなければ、初回は辞書の登録だけです。CI ではビルド先の外に前回の成果物を復元し、実際に配信するビルドに環境変数を渡します。`void deploy --platform cloudflare` で再ビルドするときも同様です。
 
 ## ブラウザ対応
 
@@ -114,6 +122,12 @@ pnpm exec vite preview --port 5200
 Cloudflare の [Shared Dictionaries passthrough ベータ](https://developers.cloudflare.com/changelog/post/2026-04-30-shared-dictionaries-passthrough-beta/)は、辞書用ヘッダーと圧縮済みの応答を転送し、`Available-Dictionary` と `Accept-Encoding` でキャッシュを分けます。**有効にするだけでは差分は生成されません。** このプラグインでは Vite が辞書付きファイルを作り、Void が応答を選びます。[Cloudflare の発表](https://blog.cloudflare.com/shared-dictionaries/)では、エッジ側での差分生成が Phase 2、辞書の自動選定が Phase 3 に当たります。
 
 独自ゾーンでオリジンをプロキシする場合は [`shared_dictionary_mode` と制約](https://developers.cloudflare.com/speed/optimization/content/shared-dictionaries/)を確認し、`passthrough` を有効にして対象パスでのレスポンス本文の書き換えを止めます。このプラグインはゾーン設定や Workers Caching を変更しません。
+
+### Phase 2 の後も役立つ場面
+
+Cloudflare のマネージド配信が必要な経路をカバーできれば、CDT 用の middleware と、それに伴う Worker 呼び出しを省ける可能性があります。
+
+ビルド側には、**デプロイ前にチャンク分割の効果を比較できる**利点が残ります。デモの `cdt-manifest.json` では、同じ v2 の Dashboard が通常の Brotli で 500 B、現行の共通辞書で 255 B、旧版辞書で 52 B でした。初回訪問でも共通チャンクを先に取得していれば 255 B で済みます。52 B で済むのは旧版を保持している場合です。CI で両方の条件を比較すれば、チャンク分割を変えたときにどちらの利用者に影響するかを配信前に確認できます。数値はこのビルドの実測で、Phase 2 での圧縮率は未検証です。
 
 ## 料金とルーティング
 
