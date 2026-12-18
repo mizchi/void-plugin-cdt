@@ -2,11 +2,11 @@
 
 [日本語](README.ja.md) · [npm](https://www.npmjs.com/package/void-plugin-cdt) · [Contributing](CONTRIBUTING.md)
 
-Ship smaller JavaScript updates to returning visitors of a [Void](https://void.cloud/reference/api/plugin) app on Cloudflare Workers. The Vite plugin builds dictionary-compressed Brotli files. The Void middleware serves one at the original JS URL when the browser offers the matching dictionary. Browsers without a match get the ordinary asset.
+Reduce JavaScript downloads in [Void](https://void.cloud/reference/api/plugin) apps on Cloudflare Workers with Compression Dictionary Transport (CDT). A browser can use an earlier script as a dictionary to decompress a lazy import or an updated version of the same script. In the [included demo](#run-the-included-demo), Chrome downloaded **120 B** for two updated scripts that took **1,836 B** with ordinary Brotli.
 
 **Use this for public JS only.** A global Void middleware can turn free static requests into billable Worker requests. Read [Routing and cost](#routing-and-cost) before deploying. This is an experimental, independent plugin tested with Void 1.18.1, Vite 8.4.4 and Node.js 24.24.0.
 
-Try the [runnable demo](examples/README.md) with `just demo v1` and `just demo v2`, or [see how CDT works](#how-compression-dictionary-transport-works).
+[Run the demo](#run-the-included-demo) · [Follow a request](#how-compression-dictionary-transport-works) · [Check browser support](#browser-support) · [What Cloudflare handles](#what-cloudflare-handles)
 
 ## Install
 
@@ -33,6 +33,27 @@ export { default } from 'void-plugin-cdt/middleware'
 ```
 
 Place any required access checks before CDT. It answers known JS requests directly from `ASSETS`, so later middleware will not run for them. Keep Node's compression code in the Vite config.
+
+## Run the included demo
+
+From a checkout of this repository, [install the toolchain](CONTRIBUTING.md) and start the [public SPA example](examples/public-spa/). No Cloudflare account is required.
+
+```sh
+just init
+just demo v1
+```
+
+1. Open [localhost:5200](http://localhost:5200/) in a fresh Chrome profile. Leave caching enabled and click **Load dashboard**. The browser can use the `shared` chunk it just downloaded to decode Dashboard.
+2. Stop preview with Ctrl+C and run `just demo v2`. This changes a version label and builds against the saved v1 assets.
+3. Reopen the same URL in the same profile and click **Load dashboard** again. Check for **Dashboard · v2** and `Content-Encoding: dcb` on the updated scripts in the Network panel.
+
+| Visit | Script | Dictionary | Build-time Brotli | Chrome 159 received |
+| --- | --- | --- | ---: | ---: |
+| First visit to v1 | Dashboard | Shared chunk | 500 B | 255 B |
+| Return after v2 deploy | index | v1 index | 1,336 B | 68 B |
+| Return after v2 deploy | Dashboard | v1 Dashboard | 500 B | 52 B |
+
+The **93.5% reduction** covers the two changed v2 script bodies. The example deliberately repeats a glossary across chunks to make dictionary reuse easy to observe. See the [example configuration](examples/public-spa/vite.config.ts) and [measurement notes](examples/README.md).
 
 ## How Compression Dictionary Transport works
 
@@ -111,13 +132,27 @@ With no previous build and no matching shared chunk, the first release only adve
 
 ## Browser support
 
-[MDN compatibility data](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Use-As-Dictionary#browser_compatibility) as of 2026-12-18 lists **Chrome 130+ and Firefox 161+**. **Safari, including iOS Safari, does not support CDT** and receives the ordinary script. A request routed through the Worker still counts even when the browser cannot use a dictionary.
+Use same-origin HTTPS in production. The support column follows [MDN compatibility data](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Use-As-Dictionary#browser_compatibility) as of 2026-12-18.
 
-Use same-origin HTTPS for production. In our tests Chrome 159 used `dcb` on localhost. Firefox 162 used ordinary JS on HTTP localhost and negotiated `dcb` on the [HTTPS trial](https://cdt-void-cloudflare.mizchi.workers.dev/#dashboard). A supported browser can also evict or decline a dictionary.
+| Browser | CDT support | What to expect |
+| --- | --- | --- |
+| Chrome | 130+ | Chrome 159 negotiated `dcb` on HTTP localhost and HTTPS. |
+| Firefox | 161+ | Firefox 162 received ordinary JS on HTTP localhost and negotiated `dcb` on the [HTTPS trial](https://cdt-void-cloudflare.mizchi.workers.dev/#dashboard). |
+| Safari, including iOS Safari | No | The same URL serves ordinary JS. The application still runs. |
+
+A supported browser may evict or decline a dictionary. A request routed through the Worker still counts even when the browser receives ordinary JS.
 
 ## What Cloudflare handles
 
-Cloudflare's [Shared Dictionaries passthrough beta](https://developers.cloudflare.com/changelog/post/2026-04-30-shared-dictionaries-passthrough-beta/) forwards dictionary headers and precompressed responses. It separates cache entries by `Available-Dictionary` and `Accept-Encoding`. **Turning it on alone does not produce any deltas.** Here Vite builds the files, and Void selects the response. The [Cloudflare announcement](https://blog.cloudflare.com/shared-dictionaries/) describes managed compression as Phase 2 and automatic dictionary selection as Phase 3.
+**Does enabling Cloudflare Shared Dictionaries replace this plugin?** The [passthrough beta](https://developers.cloudflare.com/changelog/post/2026-04-30-shared-dictionaries-passthrough-beta/) still requires an origin that produces dictionary-compressed responses. This plugin supplies that behavior for Void.
+
+| Component | Responsibility |
+| --- | --- |
+| Vite plugin at build time | Compress JS against the shared chunk or the previous build. Record smaller variants and their dictionary hashes in `cdt-manifest.json`. |
+| Void middleware at request time | Check the browser's offer and serve the matching prebuilt file or ordinary JS at the original URL. |
+| Cloudflare passthrough on a proxied zone | Forward dictionary headers and encoded bodies. Separate cache entries by `Available-Dictionary` and `Accept-Encoding`. |
+
+The [Cloudflare roadmap](https://blog.cloudflare.com/shared-dictionaries/) describes edge-managed compression in Phase 2 and automatic dictionary selection in Phase 3. The table describes Phase 1, the documented passthrough mode.
 
 If you proxy an origin through a Cloudflare zone, check [`shared_dictionary_mode` and its limitations](https://developers.cloudflare.com/speed/optimization/content/shared-dictionaries/). Use `passthrough` and disable body rewriting on these paths. The plugin does not configure the zone or enable Workers Caching.
 
@@ -129,7 +164,9 @@ For a **public, static SPA** with API endpoints under `/api`, use `cdtPlugin({ r
 
 **Do not opt in if pages or assets require auth, redirects, SSR, custom middleware or response headers.** Those requests can bypass application code. This mode expects Void's default output layout and catch-all rule. It rejects an existing `_headers` file, unexpected rules and configurations exceeding Cloudflare's [100 routing entries](https://developers.cloudflare.com/workers/static-assets/binding/#run_worker_first) or [header limits](https://developers.cloudflare.com/workers/static-assets/headers/). Inspect generated rules when upgrading Void.
 
-[Workers Paid pricing](https://developers.cloudflare.com/workers/platform/pricing/) includes 10 million requests and 30 million CPU ms per month in the $5 base plan. The estimates below assume **both allowances are exhausted**, 1 ms of CPU per Worker invocation, and no other services. One million extra invocations cost $0.30 for requests plus $0.02 for CPU. These are estimates, not measured bills.
+[Workers Paid pricing](https://developers.cloudflare.com/workers/platform/pricing/) includes 10 million requests and 30 million CPU ms per month in the $5 base plan. The estimates below assume **both allowances are exhausted**, 1 ms of CPU per Worker invocation, and no other services. One million extra invocations cost $0.30 for requests plus $0.02 for CPU. Within both allowances, the overage is $0.
+
+For the [included demo](#run-the-included-demo), a cold visit including the dashboard click fetches five files. At one million such visits, routing all five through the Worker would cost **$1.60** extra. With `public-spa`, v1 routes only Dashboard through the Worker (**$0.32**), and v2 routes index and Dashboard (**$0.64**). The original trial below fetched seven files per cold visit.
 
 | Original seven-request trial, 1 million page views | Billed requests per view | Additional cost |
 | --- | ---: | ---: |
